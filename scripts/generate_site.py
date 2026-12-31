@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import argparse
 import os
+from pathlib import Path
 import re
 import zipfile
 import urllib.request
@@ -14,7 +15,7 @@ from pyproj import Transformer
 
 Image.MAX_IMAGE_PIXELS = None
 
-BASE_DIR = "/mnt/d/solarrobot_twin_project"
+BASE_DIR = os.environ.get("SOLARROBOT_REPO_DIR", str(Path(__file__).resolve().parents[1]))
 ATOM_NS = {"atom": "http://www.w3.org/2005/Atom"}
 GEORSS_NS = {
     "atom": "http://www.w3.org/2005/Atom",

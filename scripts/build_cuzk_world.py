@@ -1,10 +1,12 @@
 import glob, os, yaml
+from pathlib import Path
 import numpy as np
 import laspy
 from scipy.interpolate import griddata
 from PIL import Image
 
-gis_dir = "/mnt/d/solarrobot_twin_project/datasets/gis/pohorelice"
+BASE_DIR = os.environ.get("SOLARROBOT_REPO_DIR", str(Path(__file__).resolve().parents[1]))
+gis_dir = os.path.join(BASE_DIR, "datasets", "gis", "pohorelice")
 laz_files = glob.glob(os.path.join(gis_dir, "*.laz"))
 if not laz_files:
     raise FileNotFoundError("Nenalezen zadny .laz soubor ve slozce pohorelice!")
@@ -49,8 +51,8 @@ z_span = max(z_max - z_min, 0.1)  # pojistka pro uplnou rovinu
 GZ_norm = np.clip((GZ - z_min) / z_span, 0.0, 1.0)
 img_16bit = (np.flipud(GZ_norm) * 65535).astype(np.uint16)
 
-worlds_dir = "/mnt/d/solarrobot_twin_project/worlds"
-config_dir = "/mnt/d/solarrobot_twin_project/config"
+worlds_dir = os.path.join(BASE_DIR, "worlds")
+config_dir = os.path.join(BASE_DIR, "config")
 os.makedirs(worlds_dir, exist_ok=True)
 os.makedirs(config_dir, exist_ok=True)
 

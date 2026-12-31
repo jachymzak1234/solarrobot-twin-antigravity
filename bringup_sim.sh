@@ -1,13 +1,21 @@
 #!/bin/bash
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export SOLARROBOT_REPO_DIR="$REPO_DIR"
+export GZ_SIM_RESOURCE_PATH="${REPO_DIR}/worlds:${REPO_DIR}/assets:${GZ_SIM_RESOURCE_PATH}"
+
+# Enable D3D12 hardware acceleration automatically under WSLg when available
+if [ -e /dev/dxg ] && [ -z "${GALLIUM_DRIVER:-}" ]; then
+  export GALLIUM_DRIVER=d3d12
+fi
+
 source /opt/ros/jazzy/setup.bash
 source ~/ros2_ws/install/setup.bash
-export GZ_SIM_RESOURCE_PATH="/mnt/d/solarrobot_twin_project/worlds:$GZ_SIM_RESOURCE_PATH"
 
-URDF_XACRO="/mnt/d/solarrobot_twin_project/assets/urdf/ddm220.urdf.xacro"
+URDF_XACRO="${REPO_DIR}/assets/urdf/ddm220.urdf.xacro"
 URDF_GEN="/tmp/ddm220.urdf"
-WORLD="/mnt/d/solarrobot_twin_project/worlds/pohorelice_worksite.sdf"
+WORLD="${REPO_DIR}/worlds/pohorelice_worksite.sdf"
 
-xacro "$URDF_XACRO" -o "$URDF_GEN"
+xacro "$URDF_XACRO" repo_dir:="$REPO_DIR" -o "$URDF_GEN"
 gz sim -r "$WORLD" &
 GZ_PID=$!
 sleep 3

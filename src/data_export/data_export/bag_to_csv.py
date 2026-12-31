@@ -4,6 +4,7 @@ import csv
 import json
 import math
 import os
+from pathlib import Path
 from datetime import datetime, timezone
 import yaml
 from pyproj import Transformer
@@ -247,7 +248,8 @@ def main():
     parser = argparse.ArgumentParser(description='Export rosbag2 recording to standardized CSV + metadata JSON')
     parser.add_argument('--bag', required=True, help='Path to rosbag2 directory')
     parser.add_argument('--out', default='', help='Output directory for CSV files (default: <bag>/csv_export)')
-    parser.add_argument('--repo', default='/mnt/d/solarrobot_twin_project', help='Project repository root')
+    default_repo = os.environ.get('SOLARROBOT_REPO_DIR', str(Path(__file__).resolve().parents[3]))
+    parser.add_argument('--repo', default=default_repo, help='Project repository root')
     args = parser.parse_args()
 
     out_dir = args.out if args.out else os.path.join(args.bag, 'csv_export')

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+import os
+from pathlib import Path
 import sys
 import time
 import math
@@ -24,7 +26,8 @@ class SystemAndGpsTester(Node):
         self.gnss_msgs = []
         self.machine_states = []
 
-        with open('/mnt/d/solarrobot_twin_project/config/drilling_targets.yaml', 'r') as f:
+        repo_dir = os.environ.get('SOLARROBOT_REPO_DIR', str(Path(__file__).resolve().parents[1]))
+        with open(os.path.join(repo_dir, 'config', 'drilling_targets.yaml'), 'r') as f:
             self.targets = {t['id']: t for t in yaml.safe_load(f)['targets']}
 
         self.create_subscription(Odometry, '/odom', self._gt_cb, 20)

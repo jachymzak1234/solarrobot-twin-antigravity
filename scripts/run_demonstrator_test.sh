@@ -4,7 +4,8 @@ set -e
 source /opt/ros/jazzy/setup.bash
 source ~/ros2_ws/install/setup.bash
 
-REPO_DIR="/mnt/d/solarrobot_twin_project"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export SOLARROBOT_REPO_DIR="$REPO_DIR"
 RUN_ID="pohorelice_demo_$(date +%Y%m%d_%H%M%S)"
 BAG_DIR="${REPO_DIR}/sim_recordings/${RUN_ID}"
 CSV_DIR="${BAG_DIR}/csv_export"

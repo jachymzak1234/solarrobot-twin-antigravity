@@ -1,10 +1,12 @@
 import os, re, yaml, zipfile, urllib.request
+from pathlib import Path
 import xml.etree.ElementTree as ET
 from PIL import Image
 
-config_path = "/mnt/d/solarrobot_twin_project/config/drilling_targets.yaml"
-gis_dir = "/mnt/d/solarrobot_twin_project/datasets/gis/pohorelice"
-worlds_dir = "/mnt/d/solarrobot_twin_project/worlds"
+BASE_DIR = os.environ.get("SOLARROBOT_REPO_DIR", str(Path(__file__).resolve().parents[1]))
+config_path = os.path.join(BASE_DIR, "config", "drilling_targets.yaml")
+gis_dir = os.path.join(BASE_DIR, "datasets", "gis", "pohorelice")
+worlds_dir = os.path.join(BASE_DIR, "worlds")
 os.makedirs(gis_dir, exist_ok=True)
 
 with open(config_path, "r") as f:

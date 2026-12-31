@@ -4,6 +4,7 @@ import csv
 import json
 import math
 import os
+from pathlib import Path
 import numpy as np
 import yaml
 
@@ -258,7 +259,8 @@ def evaluate(csv_dir: str, repo_dir: str):
 def main():
     parser = argparse.ArgumentParser(description='Evaluate exported simulation CSVs against UTIA v0.1 acceptance criteria')
     parser.add_argument('--csv-dir', required=True, help='Directory containing exported CSV files')
-    parser.add_argument('--repo', default='/mnt/d/solarrobot_twin_project', help='Project repository root')
+    default_repo = os.environ.get('SOLARROBOT_REPO_DIR', str(Path(__file__).resolve().parents[3]))
+    parser.add_argument('--repo', default=default_repo, help='Project repository root')
     args = parser.parse_args()
 
     evaluate(args.csv_dir, args.repo)

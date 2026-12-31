@@ -2,6 +2,7 @@
 import csv
 import math
 import os
+from pathlib import Path
 import yaml
 
 import rclpy
@@ -39,7 +40,9 @@ class MissionControllerNode(Node):
     def __init__(self):
         super().__init__('mission_controller')
 
-        base_dir = '/mnt/d/solarrobot_twin_project'
+        default_repo = os.environ.get('SOLARROBOT_REPO_DIR', str(Path(__file__).resolve().parents[3]))
+        self.declare_parameter('repo_dir', default_repo)
+        base_dir = str(self.get_parameter('repo_dir').value)
         targets_data = self._load_yaml(os.path.join(base_dir, 'config', 'drilling_targets.yaml'))
         machine_data = self._load_yaml(os.path.join(base_dir, 'config', 'machine_params.yaml'))
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import math
 import os
+from pathlib import Path
 import struct
 import yaml
 import numpy as np
@@ -26,7 +27,9 @@ class SyntheticSensorsNode(Node):
     def __init__(self):
         super().__init__('synthetic_sensors')
 
-        base_dir = '/mnt/d/solarrobot_twin_project'
+        default_repo = os.environ.get('SOLARROBOT_REPO_DIR', str(Path(__file__).resolve().parents[3]))
+        self.declare_parameter('repo_dir', default_repo)
+        base_dir = str(self.get_parameter('repo_dir').value)
         targets_cfg = self._load_yaml(os.path.join(base_dir, 'config', 'drilling_targets.yaml'))
         sensor_cfg = self._load_yaml(os.path.join(base_dir, 'config', 'sensor_params.yaml'))
         seed_cfg = self._load_yaml(os.path.join(base_dir, 'config', 'scenario_seeds.yaml'))
