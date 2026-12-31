@@ -1,0 +1,35 @@
+# Default line endings: normalize text files to LF in repository
+* text=auto eol=lf
+
+# Linux / WSL / ROS 2 / Gazebo files MUST stay LF
+*.sh text eol=lf
+*.py text eol=lf
+*.yaml text eol=lf
+*.yml text eol=lf
+*.xml text eol=lf
+*.xacro text eol=lf
+*.sdf text eol=lf
+*.urdf text eol=lf
+*.cfg text eol=lf
+*.obj text eol=lf
+*.mtl text eol=lf
+*.md text eol=lf
+
+# Windows scripts
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary assets
+*.stl binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.pdf binary
+*.f3d binary
+*.stp binary
+*.zip binary
+*.laz binary
+*.bag binary
+*.mcap binary
+*.mp4 binary
