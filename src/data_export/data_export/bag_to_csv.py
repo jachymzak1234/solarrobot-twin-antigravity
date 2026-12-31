@@ -36,10 +36,10 @@ def stamp_to_sec(stamp) -> float:
 def gnss_status_to_mode(status_code: int) -> str:
     if status_code == NavSatStatus.STATUS_NO_FIX:
         return 'UNAVAILABLE'
-    if status_code == NavSatStatus.STATUS_SBAS_FIX:
-        return 'DEGRADED'
-    if status_code >= NavSatStatus.STATUS_FIX:
+    if status_code == NavSatStatus.STATUS_GBAS_FIX:
         return 'NORMAL'
+    if status_code in (NavSatStatus.STATUS_SBAS_FIX, NavSatStatus.STATUS_FIX):
+        return 'DEGRADED'
     return f'UNKNOWN_{status_code}'
 
 
@@ -94,7 +94,9 @@ def export_bag(bag_uri: str, out_dir: str, base_dir: str):
     files = {
         'odom': open(os.path.join(out_dir, 'ground_truth_odom.csv'), 'w', newline='', encoding='utf-8'),
         'wheel_odom': open(os.path.join(out_dir, 'wheel_odom.csv'), 'w', newline='', encoding='utf-8'),
+        'est_odom': open(os.path.join(out_dir, 'estimated_odom.csv'), 'w', newline='', encoding='utf-8'),
         'gnss': open(os.path.join(out_dir, 'synthetic_gnss.csv'), 'w', newline='', encoding='utf-8'),
+        'gnss_aux': open(os.path.join(out_dir, 'synthetic_gnss_aux.csv'), 'w', newline='', encoding='utf-8'),
         'imu': open(os.path.join(out_dir, 'synthetic_imu.csv'), 'w', newline='', encoding='utf-8'),
         'state': open(os.path.join(out_dir, 'machine_states.csv'), 'w', newline='', encoding='utf-8'),
     }
@@ -109,7 +111,18 @@ def export_bag(bag_uri: str, out_dir: str, base_dir: str):
         'timestamp_sec', 'bag_time_sec', 'frame_id', 'child_frame_id',
         'x_m', 'y_m', 'z_m', 'yaw_rad', 'vx_mps', 'wz_radps'
     ])
+    writers['est_odom'].writerow([
+        'timestamp_sec', 'bag_time_sec', 'frame_id', 'child_frame_id',
+        'x_m', 'y_m', 'z_m', 'roll_rad', 'pitch_rad', 'yaw_rad',
+        'vx_mps', 'wz_radps', 'cov_xx_m2', 'cov_yy_m2', 'cov_yaw_rad2'
+    ])
     writers['gnss'].writerow([
+        'timestamp_sec', 'bag_time_sec', 'frame_id', 'status_code', 'gnss_mode',
+        'latitude_deg', 'longitude_deg', 'altitude_msl_m',
+        'local_easting_x_m', 'local_northing_y_m', 'local_z_m',
+        'cov_xx_m2', 'cov_yy_m2', 'cov_zz_m2'
+    ])
+    writers['gnss_aux'].writerow([
         'timestamp_sec', 'bag_time_sec', 'frame_id', 'status_code', 'gnss_mode',
         'latitude_deg', 'longitude_deg', 'altitude_msl_m',
         'local_easting_x_m', 'local_northing_y_m', 'local_z_m',
@@ -168,11 +181,28 @@ def export_bag(bag_uri: str, out_dir: str, base_dir: str):
             ])
             counts['wheel_odom'] += 1
 
-        elif topic == '/gnss/fix':
+        elif topic == '/estimated/odom':
+            t_sec = stamp_to_sec(msg.header.stamp)
+            p = msg.pose.pose.position
+            q = msg.pose.pose.orientation
+            tw = msg.twist.twist
+            r, pi, y = euler_from_quat(q.x, q.y, q.z, q.w)
+            cov = list(msg.pose.covariance) if len(msg.pose.covariance) >= 36 else [0.0] * 36
+            writers['est_odom'].writerow([
+                f'{t_sec:.6f}', f'{bag_t_sec:.6f}', msg.header.frame_id, msg.child_frame_id,
+                f'{p.x:.5f}', f'{p.y:.5f}', f'{p.z:.5f}',
+                f'{r:.6f}', f'{pi:.6f}', f'{y:.6f}',
+                f'{tw.linear.x:.5f}', f'{tw.angular.z:.5f}',
+                f'{cov[0]:.6f}', f'{cov[7]:.6f}', f'{cov[35]:.6f}'
+            ])
+            counts['est_odom'] += 1
+
+        elif topic in ('/gnss/fix', '/gnss/aux/fix'):
+            key = 'gnss' if topic == '/gnss/fix' else 'gnss_aux'
             t_sec = stamp_to_sec(msg.header.stamp)
             mode = gnss_status_to_mode(msg.status.status)
             if mode == 'UNAVAILABLE' or not (math.isfinite(msg.latitude) and math.isfinite(msg.longitude)):
-                writers['gnss'].writerow([
+                writers[key].writerow([
                     f'{t_sec:.6f}', f'{bag_t_sec:.6f}', msg.header.frame_id, msg.status.status, mode,
                     '', '', '', '', '', '', '', '', ''
                 ])
@@ -182,13 +212,13 @@ def export_bag(bag_uri: str, out_dir: str, base_dir: str):
                 ly = n_m - origin_n
                 lz = msg.altitude - origin_h
                 cov = list(msg.position_covariance) if len(msg.position_covariance) >= 9 else [0.0] * 9
-                writers['gnss'].writerow([
+                writers[key].writerow([
                     f'{t_sec:.6f}', f'{bag_t_sec:.6f}', msg.header.frame_id, msg.status.status, mode,
                     f'{msg.latitude:.9f}', f'{msg.longitude:.9f}', f'{msg.altitude:.4f}',
-                    f'{lx:.5f}', f'{ly:.5f}', f'{lz:.5f}',
+                    f'{lx:.5f}', f'{ly:.5f}', f'{lz:.4f}',
                     f'{cov[0]:.6f}', f'{cov[4]:.6f}', f'{cov[8]:.6f}'
                 ])
-            counts['gnss'] += 1
+            counts[key] += 1
 
         elif topic == '/imu/data':
             t_sec = stamp_to_sec(msg.header.stamp)
@@ -226,7 +256,7 @@ def export_bag(bag_uri: str, out_dir: str, base_dir: str):
             'origin_northing_m': origin_n,
             'origin_elevation_msl_m': origin_h,
         },
-        'scenario_seed': seed_cfg.get('default_seed', 42),
+        'scenario_seed': (seed_cfg.get('reproducibility', {}) or {}).get('master_seed', seed_cfg.get('default_seed', 42)),
         'exported_row_counts': counts,
         'units_and_schema': {
             'ground_truth_odom.csv': 'Position [m] in odom/map, orientation [rad], linear velocity [m/s], angular velocity [rad/s]',

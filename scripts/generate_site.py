@@ -384,6 +384,21 @@ def main():
           <geometry>
             <mesh><uri>{obj_filename}</uri></mesh>
           </geometry>
+          <surface>
+            <friction>
+              <ode>
+                <mu>0.85</mu>
+                <mu2>0.85</mu2>
+              </ode>
+            </friction>
+            <contact>
+              <ode>
+                <kp>1000000.0</kp>
+                <kd>10000.0</kd>
+                <min_depth>0.002</min_depth>
+              </ode>
+            </contact>
+          </surface>
         </collision>
         <visual name="visual">
           <geometry>

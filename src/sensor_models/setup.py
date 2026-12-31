@@ -19,6 +19,7 @@ setup(
     entry_points={
         'console_scripts': [
             'synthetic_sensors = sensor_models.synthetic_sensors:main',
+            'state_estimator = sensor_models.state_estimator:main',
         ],
     },
 )

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+from collections import deque
 import math
 import os
 from pathlib import Path
@@ -11,25 +12,37 @@ import rclpy
 from rclpy.node import Node
 from rcl_interfaces.msg import SetParametersResult
 from nav_msgs.msg import Odometry
-from sensor_msgs.msg import NavSatFix, NavSatStatus, Imu, LaserScan, PointCloud2, PointField
+from sensor_msgs.msg import NavSatFix, NavSatStatus, LaserScan, PointCloud2, PointField
 from std_msgs.msg import Header
 
 
-def normalize_angle(a: float) -> float:
-    return math.atan2(math.sin(a), math.cos(a))
-
-
-def yaw_from_quat(q) -> float:
-    return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+def rot_matrix_from_quat(qx: float, qy: float, qz: float, qw: float) -> np.ndarray:
+    """3x3 rotation matrix from unit quaternion (body -> world)."""
+    xx, yy, zz = qx * qx, qy * qy, qz * qz
+    xy, xz, yz = qx * qy, qx * qz, qy * qz
+    wx, wy, wz = qw * qx, qw * qy, qw * qz
+    return np.array([
+        [1.0 - 2.0 * (yy + zz), 2.0 * (xy - wz),       2.0 * (xz + wy)],
+        [2.0 * (xy + wz),       1.0 - 2.0 * (xx + zz), 2.0 * (yz - wx)],
+        [2.0 * (xz - wy),       2.0 * (yz + wx),       1.0 - 2.0 * (xx + yy)],
+    ], dtype=float)
 
 
 class SyntheticSensorsNode(Node):
+    """Generates noisy dual-antenna RTK GNSS (/gnss/fix, /gnss/aux/fix) and radar point clouds.
+
+    Strictly decoupled from state estimation: reads Ground Truth /odom solely to synthesize
+    realistic sensor measurements with common-mode errors, moving-baseline noise, drift,
+    latency, and dropouts.
+    """
+
     def __init__(self):
         super().__init__('synthetic_sensors')
 
         default_repo = os.environ.get('SOLARROBOT_REPO_DIR', str(Path(__file__).resolve().parents[3]))
         self.declare_parameter('repo_dir', default_repo)
         base_dir = str(self.get_parameter('repo_dir').value)
+
         targets_cfg = self._load_yaml(os.path.join(base_dir, 'config', 'drilling_targets.yaml'))
         sensor_cfg = self._load_yaml(os.path.join(base_dir, 'config', 'sensor_params.yaml'))
         seed_cfg = self._load_yaml(os.path.join(base_dir, 'config', 'scenario_seeds.yaml'))
@@ -39,16 +52,22 @@ class SyntheticSensorsNode(Node):
         self.origin_h = float(targets_cfg.get('origin_elevation_msl', 193.825))
 
         self.to_wgs84 = Transformer.from_crs('EPSG:3045', 'EPSG:4326', always_xy=True)
-        self.to_utm33 = Transformer.from_crs('EPSG:4326', 'EPSG:3045', always_xy=True)
 
-        seed = int(seed_cfg.get('default_seed', 42))
+        # Support both new schema (reproducibility.master_seed) and legacy fallback
+        repro = seed_cfg.get('reproducibility', {}) if isinstance(seed_cfg.get('reproducibility'), dict) else {}
+        seed = int(repro.get('master_seed', seed_cfg.get('default_seed', 42)))
         self.rng = np.random.default_rng(seed)
 
         self.gnss_cfg = sensor_cfg.get('gnss', {})
-        self.gnss_rate = float(self.gnss_cfg.get('update_rate_hz', self.gnss_cfg.get('rate_hz', 10.0)))
-        self.gnss_frame = self.gnss_cfg.get('antenna_frame', 'gnss_link')
-        self.lever_arm = self.gnss_cfg.get('lever_arm_xyz', [0.25, 0.0, 2.30])
-        default_mode = str(seed_cfg.get('active_gnss_mode', 'NORMAL')).upper()
+        self.gnss_rate = float(self.gnss_cfg.get('update_rate_hz', 10.0))
+        self.gnss_frame = str(self.gnss_cfg.get('antenna_frame', 'gnss_link'))
+        self.gnss_aux_frame = str(self.gnss_cfg.get('aux_antenna_frame', 'gnss_aux_link'))
+        self.lever_arm = np.array(self.gnss_cfg.get('lever_arm_xyz', [-0.65, 0.90, 2.35]), dtype=float)
+        self.aux_lever_arm = np.array(self.gnss_cfg.get('aux_lever_arm_xyz', [-0.65, -0.90, 2.35]), dtype=float)
+
+        scenarios = seed_cfg.get('scenarios', {}) if isinstance(seed_cfg.get('scenarios'), dict) else {}
+        nominal_mode = scenarios.get('baseline_nominal', {}).get('gnss_mode', 'NORMAL')
+        default_mode = str(seed_cfg.get('active_gnss_mode', nominal_mode)).upper()
 
         self.declare_parameter('gnss_mode', default_mode)
         self.gnss_mode = str(self.get_parameter('gnss_mode').value).upper()
@@ -57,38 +76,32 @@ class SyntheticSensorsNode(Node):
         self.drift_x = 0.0
         self.drift_y = 0.0
         self.latest_gt_odom = None
+        self.latency_queue = deque()  # (due_ns, primary_msg, aux_msg)
 
-        # Stav odhadu polohy (slepý vuci /odom - fuzuje pouze /gnss/fix + /wheel_odom + /imu/data)
-        self.est_x = None
-        self.est_y = None
-        self.est_yaw = None
-        self.prev_wheel_odom = None
-        self.latest_imu_wz = 0.0
-
-        # Ground truth odebira POUZE generator syntetickych senzoru (nikdy rizeni ani fúze)
+        # Ground Truth /odom is consumed ONLY here to simulate physical sensors
         self.gt_odom_sub = self.create_subscription(Odometry, '/odom', self._gt_odom_cb, 50)
-        self.wheel_sub = self.create_subscription(Odometry, '/wheel_odom', self._wheel_cb, 50)
-        self.imu_sub = self.create_subscription(Imu, '/imu/data', self._imu_cb, 100)
         self.radar_sub = self.create_subscription(LaserScan, '/radar/raw_scan', self._radar_cb, 20)
 
         self.gnss_pub = self.create_publisher(NavSatFix, '/gnss/fix', 10)
-        self.est_odom_pub = self.create_publisher(Odometry, '/estimated/odom', 20)
+        self.gnss_aux_pub = self.create_publisher(NavSatFix, '/gnss/aux/fix', 10)
         self.radar_pub = self.create_publisher(PointCloud2, '/radar/points', 10)
 
-        self.gnss_timer = self.create_timer(1.0 / self.gnss_rate, self._publish_gnss)
+        self.gnss_timer = self.create_timer(1.0 / self.gnss_rate, self._sample_gnss)
+        self.flush_timer = self.create_timer(0.02, self._flush_latency_queue)
 
+        baseline = float(np.linalg.norm(self.aux_lever_arm[:2] - self.lever_arm[:2]))
         self.get_logger().info(
-            f"Synteticke senzory + Lokalizacni fuze (/estimated/odom) spusteny | "
-            f"GNSS rezim: {self.gnss_mode} ({self.gnss_rate} Hz) | Seed: {seed}"
+            f"Dual-antenna synthetic sensors started | Mode: {self.gnss_mode} ({self.gnss_rate:.1f} Hz) | "
+            f"Baseline: {baseline:.2f} m | Seed: {seed}"
         )
 
-    def _load_yaml(self, path):
+    def _load_yaml(self, path: str) -> dict:
         if os.path.exists(path):
-            with open(path, 'r') as f:
+            with open(path, 'r', encoding='utf-8') as f:
                 return yaml.safe_load(f) or {}
         return {}
 
-    def _get_mode_cfg(self):
+    def _get_mode_cfg(self) -> dict:
         modes = self.gnss_cfg.get('modes', {})
         return modes.get(self.gnss_mode.lower(), modes.get(self.gnss_mode.upper(), {}))
 
@@ -100,108 +113,72 @@ class SyntheticSensorsNode(Node):
                     self.gnss_mode = val
                     self.drift_x = 0.0
                     self.drift_y = 0.0
-                    self.get_logger().info(f"Zmena rezimu GNSS na: {self.gnss_mode}")
+                    self.latency_queue.clear()
+                    self.get_logger().info(f"GNSS mode changed to: {self.gnss_mode}")
                     return SetParametersResult(successful=True)
-                return SetParametersResult(successful=False, reason="Povolene: NORMAL, DEGRADED, UNAVAILABLE")
+                return SetParametersResult(
+                    successful=False, reason="Allowed: NORMAL, DEGRADED, UNAVAILABLE"
+                )
         return SetParametersResult(successful=True)
 
     def _gt_odom_cb(self, msg: Odometry):
         self.latest_gt_odom = msg
-        if self.est_yaw is None:
-            self.est_yaw = yaw_from_quat(msg.pose.pose.orientation)
 
-    def _imu_cb(self, msg: Imu):
-        self.latest_imu_wz = msg.angular_velocity.z
-
-    def _wheel_cb(self, msg: Odometry):
-        # Predikce odhadu polohy ciste z prokluzujici odometrie pasu a IMU (BEZ Ground Truth)
-        if self.prev_wheel_odom is None:
-            self.prev_wheel_odom = msg
-            return
-
-        dt = (msg.header.stamp.sec - self.prev_wheel_odom.header.stamp.sec) + \
-             (msg.header.stamp.nanosec - self.prev_wheel_odom.header.stamp.nanosec) * 1e-9
-        if dt <= 0.0 or dt > 0.5:
-            self.prev_wheel_odom = msg
-            return
-
-        dx_w = msg.pose.pose.position.x - self.prev_wheel_odom.pose.pose.position.x
-        dy_w = msg.pose.pose.position.y - self.prev_wheel_odom.pose.pose.position.y
-        prev_wyaw = yaw_from_quat(self.prev_wheel_odom.pose.pose.orientation)
-        # Dopredna slozka pohybu z odometrie pasu (zatizena prokluzem)
-        ds = dx_w * math.cos(prev_wyaw) + dy_w * math.sin(prev_wyaw)
-        self.prev_wheel_odom = msg
-
-        if self.est_x is None or self.est_y is None or self.est_yaw is None:
-            return
-
-        self.est_yaw = normalize_angle(self.est_yaw + self.latest_imu_wz * dt)
-        self.est_x += ds * math.cos(self.est_yaw)
-        self.est_y += ds * math.sin(self.est_yaw)
-        self._publish_estimated_odom(msg.header.stamp)
-
-    def _update_filter_with_gnss(self, gnss_msg: NavSatFix):
-        if gnss_msg.status.status == NavSatStatus.STATUS_NO_FIX or math.isnan(gnss_msg.latitude):
-            return
-
-        e, n = self.to_utm33.transform(gnss_msg.longitude, gnss_msg.latitude)
-        ant_x = e - self.origin_e
-        ant_y = n - self.origin_n
-
-        yaw = self.est_yaw if self.est_yaw is not None else 0.0
-        lx, ly = float(self.lever_arm[0]), float(self.lever_arm[1])
-        # Odecteni lever-armu anteny -> ziskame merenou polohu base_link
-        meas_x = ant_x - (lx * math.cos(yaw) - ly * math.sin(yaw))
-        meas_y = ant_y - (lx * math.sin(yaw) + ly * math.cos(yaw))
-
-        if self.est_x is None or self.est_y is None:
-            self.est_x = meas_x
-            self.est_y = meas_y
-            return
-
-        var_xy = max(gnss_msg.position_covariance[0], 1e-4)
-        # Kalmanuv zisk podle sumu GPS (RTK NORMAL -> silna korekce, DEGRADED -> potlaceni sumu)
-        alpha = 0.75 if var_xy < 0.01 else 0.12
-        self.est_x += alpha * (meas_x - self.est_x)
-        self.est_y += alpha * (meas_y - self.est_y)
-        self._publish_estimated_odom(gnss_msg.header.stamp)
-
-    def _publish_estimated_odom(self, stamp):
-        if self.est_x is None or self.est_y is None or self.est_yaw is None:
-            return
-        odom = Odometry()
-        odom.header.stamp = stamp
-        odom.header.frame_id = 'odom'
-        odom.child_frame_id = 'base_link'
-        odom.pose.pose.position.x = float(self.est_x)
-        odom.pose.pose.position.y = float(self.est_y)
-        odom.pose.pose.position.z = 0.0
-        odom.pose.pose.orientation.z = math.sin(self.est_yaw * 0.5)
-        odom.pose.pose.orientation.w = math.cos(self.est_yaw * 0.5)
-        self.est_odom_pub.publish(odom)
-
-    def _publish_gnss(self):
-        if self.latest_gt_odom is None:
-            return
-
-        mode_cfg = self._get_mode_cfg()
+    def _make_fix_msg(self, stamp, frame_id: str, status_code: int,
+                      pos_local: np.ndarray, h_std: float, v_std: float) -> NavSatFix:
         msg = NavSatFix()
-        msg.header.stamp = self.get_clock().now().to_msg()
-        msg.header.frame_id = self.gnss_frame
+        msg.header.stamp = stamp
+        msg.header.frame_id = frame_id
+        msg.status.status = status_code
+        msg.status.service = NavSatStatus.SERVICE_GPS | NavSatStatus.SERVICE_GALILEO
 
-        if self.gnss_mode == 'UNAVAILABLE':
-            msg.status.status = NavSatStatus.STATUS_NO_FIX
-            msg.status.service = NavSatStatus.SERVICE_GPS
+        if status_code == NavSatStatus.STATUS_NO_FIX:
             msg.latitude = float('nan')
             msg.longitude = float('nan')
             msg.altitude = float('nan')
+            msg.position_covariance = [0.0] * 9
             msg.position_covariance_type = NavSatFix.COVARIANCE_TYPE_UNKNOWN
-            self.gnss_pub.publish(msg)
+            return msg
+
+        lon, lat = self.to_wgs84.transform(
+            self.origin_e + float(pos_local[0]),
+            self.origin_n + float(pos_local[1]),
+        )
+        msg.latitude = float(lat)
+        msg.longitude = float(lon)
+        msg.altitude = float(self.origin_h + float(pos_local[2]))
+        msg.position_covariance = [
+            h_std ** 2, 0.0, 0.0,
+            0.0, h_std ** 2, 0.0,
+            0.0, 0.0, v_std ** 2,
+        ]
+        msg.position_covariance_type = NavSatFix.COVARIANCE_TYPE_DIAGONAL_KNOWN
+        return msg
+
+    def _sample_gnss(self):
+        if self.latest_gt_odom is None:
             return
 
-        h_std = float(mode_cfg.get('horizontal_std_dev_m', mode_cfg.get('horizontal_std_m', 0.02)))
-        v_std = float(mode_cfg.get('vertical_std_dev_m', mode_cfg.get('vertical_std_m', 0.05)))
+        now = self.get_clock().now()
+        stamp = now.to_msg()
+        mode_cfg = self._get_mode_cfg()
+
+        if self.gnss_mode == 'UNAVAILABLE':
+            p_msg = self._make_fix_msg(stamp, self.gnss_frame, NavSatStatus.STATUS_NO_FIX, np.zeros(3), 999.0, 999.0)
+            a_msg = self._make_fix_msg(stamp, self.gnss_aux_frame, NavSatStatus.STATUS_NO_FIX, np.zeros(3), 999.0, 999.0)
+            self.gnss_pub.publish(p_msg)
+            self.gnss_aux_pub.publish(a_msg)
+            return
+
+        dropout_prob = float(mode_cfg.get('dropout_probability', 0.0))
+        if dropout_prob > 0.0 and self.rng.random() < dropout_prob:
+            return
+
+        h_std = float(mode_cfg.get('horizontal_std_dev_m', 0.02))
+        v_std = float(mode_cfg.get('vertical_std_dev_m', 0.05))
+        rel_std = float(mode_cfg.get('relative_std_dev_m', 0.005 if self.gnss_mode == 'NORMAL' else 0.06))
         drift_rate = float(mode_cfg.get('drift_rate_mps', 0.02 if self.gnss_mode == 'DEGRADED' else 0.0))
+        latency_s = max(0.0, float(mode_cfg.get('latency_s', 0.0)))
 
         dt = 1.0 / self.gnss_rate
         if drift_rate > 0.0:
@@ -209,31 +186,55 @@ class SyntheticSensorsNode(Node):
             self.drift_y += float(self.rng.normal(0.0, drift_rate * dt))
 
         pos = self.latest_gt_odom.pose.pose.position
-        gt_yaw = yaw_from_quat(self.latest_gt_odom.pose.pose.orientation)
-        lx, ly, lz = float(self.lever_arm[0]), float(self.lever_arm[1]), float(self.lever_arm[2])
+        q = self.latest_gt_odom.pose.pose.orientation
+        base_pos = np.array([pos.x, pos.y, pos.z], dtype=float)
+        R = rot_matrix_from_quat(q.x, q.y, q.z, q.w)
 
-        # Fyzicka poloha anteny gnss_link ve svete + synteticky sum a drift
-        ant_x = pos.x + (lx * math.cos(gt_yaw) - ly * math.sin(gt_yaw)) + self.drift_x + float(self.rng.normal(0.0, h_std))
-        ant_y = pos.y + (lx * math.sin(gt_yaw) + ly * math.cos(gt_yaw)) + self.drift_y + float(self.rng.normal(0.0, h_std))
-        ant_z = pos.z + lz + float(self.rng.normal(0.0, v_std))
+        # Common-mode atmospheric/multipath error shared by both antennas
+        common_err = np.array([
+            self.drift_x + float(self.rng.normal(0.0, h_std)),
+            self.drift_y + float(self.rng.normal(0.0, h_std)),
+            float(self.rng.normal(0.0, v_std)),
+        ], dtype=float)
 
-        lon, lat = self.to_wgs84.transform(self.origin_e + ant_x, self.origin_n + ant_y)
+        # Independent moving-baseline carrier-phase noise per antenna
+        per_ant_std = rel_std / math.sqrt(2.0)
+        rel_err_1 = np.array([
+            float(self.rng.normal(0.0, per_ant_std)),
+            float(self.rng.normal(0.0, per_ant_std)),
+            float(self.rng.normal(0.0, per_ant_std * 2.0)),
+        ], dtype=float)
+        rel_err_2 = np.array([
+            float(self.rng.normal(0.0, per_ant_std)),
+            float(self.rng.normal(0.0, per_ant_std)),
+            float(self.rng.normal(0.0, per_ant_std * 2.0)),
+        ], dtype=float)
 
-        msg.status.status = NavSatStatus.STATUS_SBAS_FIX if self.gnss_mode == 'NORMAL' else NavSatStatus.STATUS_FIX
-        msg.status.service = NavSatStatus.SERVICE_GPS | NavSatStatus.SERVICE_GALILEO
-        msg.latitude = float(lat)
-        msg.longitude = float(lon)
-        msg.altitude = float(self.origin_h + ant_z)
-        msg.position_covariance = [h_std**2, 0.0, 0.0, 0.0, h_std**2, 0.0, 0.0, 0.0, v_std**2]
-        msg.position_covariance_type = NavSatFix.COVARIANCE_TYPE_DIAGONAL_KNOWN
-        self.gnss_pub.publish(msg)
+        ant1_pos = base_pos + R @ self.lever_arm + common_err + rel_err_1
+        ant2_pos = base_pos + R @ self.aux_lever_arm + common_err + rel_err_2
 
-        # Predame synteticke zasumele GNSS mereni do lokalizacniho filtru
-        self._update_filter_with_gnss(msg)
+        # ROS NavSatStatus standard mapping (matches bag_to_csv.py):
+        #   STATUS_GBAS_FIX (2) = RTK fixed (NORMAL)
+        #   STATUS_SBAS_FIX (1) = RTK float / multipath (DEGRADED)
+        status_code = NavSatStatus.STATUS_GBAS_FIX if self.gnss_mode == 'NORMAL' else NavSatStatus.STATUS_SBAS_FIX
+
+        p_msg = self._make_fix_msg(stamp, self.gnss_frame, status_code, ant1_pos, h_std, v_std)
+        a_msg = self._make_fix_msg(stamp, self.gnss_aux_frame, status_code, ant2_pos, h_std, v_std)
+
+        due_ns = now.nanoseconds + int(latency_s * 1e9)
+        self.latency_queue.append((due_ns, p_msg, a_msg))
+
+    def _flush_latency_queue(self):
+        now_ns = self.get_clock().now().nanoseconds
+        while self.latency_queue and self.latency_queue[0][0] <= now_ns:
+            _, p_msg, a_msg = self.latency_queue.popleft()
+            self.gnss_pub.publish(p_msg)
+            self.gnss_aux_pub.publish(a_msg)
 
     def _radar_cb(self, scan: LaserScan):
         vx = self.latest_gt_odom.twist.twist.linear.x if self.latest_gt_odom else 0.0
         wz = self.latest_gt_odom.twist.twist.angular.z if self.latest_gt_odom else 0.0
+        radar_x = 1.90
 
         points_bytes = []
         angle = scan.angle_min
@@ -242,7 +243,7 @@ class SyntheticSensorsNode(Node):
                 x = r * math.cos(angle)
                 y = r * math.sin(angle)
                 z = 0.0
-                v_radial = -(vx * math.cos(angle) - wz * 1.75 * math.sin(angle)) + float(self.rng.normal(0.0, 0.08))
+                v_radial = -(vx * math.cos(angle) - wz * radar_x * math.sin(angle)) + float(self.rng.normal(0.0, 0.08))
                 rcs = float(max(1.0, 25.0 - 0.3 * r + self.rng.normal(0.0, 2.0)))
                 points_bytes.append(struct.pack('<fffff', x, y, z, v_radial, rcs))
             angle += scan.angle_increment

@@ -41,12 +41,20 @@ def evaluate(csv_dir: str, repo_dir: str):
     with open(targets_path, 'r', encoding='utf-8') as f:
         targets_cfg = yaml.safe_load(f) or {}
 
+    machine_path = os.path.join(repo_dir, 'config', 'machine_params.yaml')
+    tool_offset_x = 1.85
+    if os.path.exists(machine_path):
+        with open(machine_path, 'r', encoding='utf-8') as f:
+            mc = yaml.safe_load(f) or {}
+        tool_offset_x = float(mc.get('drilling_tool', {}).get('tool_offset_x_m', {}).get('value', 1.85))
+
     site_name = targets_cfg.get('site_name', 'worksite')
     targets_list = targets_cfg.get('targets', [])
     targets_by_id = {t['id']: t for t in targets_list}
 
     odom_rows = load_csv_rows(os.path.join(csv_dir, 'ground_truth_odom.csv'))
     wheel_rows = load_csv_rows(os.path.join(csv_dir, 'wheel_odom.csv'))
+    est_rows = load_csv_rows(os.path.join(csv_dir, 'estimated_odom.csv'))
     gnss_rows = load_csv_rows(os.path.join(csv_dir, 'synthetic_gnss.csv'))
     imu_rows = load_csv_rows(os.path.join(csv_dir, 'synthetic_imu.csv'))
     state_rows = load_csv_rows(os.path.join(csv_dir, 'machine_states.csv'))
@@ -86,9 +94,9 @@ def evaluate(csv_dir: str, repo_dir: str):
         if st in ('DRILL', 'VERIFY') and tid in targets_by_id:
             idx = int(np.argmin(np.abs(gt_t - t_s)))
             bx, by, ryaw = float(gt_x[idx]), float(gt_y[idx]), float(gt_yaw[idx])
-            # Skutecna pozice vrtaku (tool_link = base_link + 1.85 m v ose X) z Ground Truth
-            rx = bx + 1.85 * math.cos(ryaw)
-            ry = by + 1.85 * math.sin(ryaw)
+            # Skutecna pozice vrtaku (tool_link = base_link + tool_offset_x v ose X) z Ground Truth
+            rx = bx + tool_offset_x * math.cos(ryaw)
+            ry = by + tool_offset_x * math.sin(ryaw)
             tgt = targets_by_id[tid]
             pos_err = math.hypot(tgt['x'] - rx, tgt['y'] - ry)
             yaw_err_deg = abs(math.degrees(normalize_angle(float(tgt.get('yaw', 0.0)) - ryaw)))
@@ -157,6 +165,14 @@ def evaluate(csv_dir: str, repo_dir: str):
             'max_error_m': round(float(np.max(errs)), 4) if errs else None,
         }
 
+    # 3b. Evaluace EKF lokalizace (/estimated/odom vs Ground Truth)
+    ekf_pos_errs, ekf_yaw_errs = [], []
+    for r in est_rows:
+        t_s = float(r['bag_time_sec'])
+        idx = int(np.argmin(np.abs(gt_t - t_s)))
+        ekf_pos_errs.append(math.hypot(float(r['x_m']) - float(gt_x[idx]), float(r['y_m']) - float(gt_y[idx])))
+        ekf_yaw_errs.append(abs(math.degrees(normalize_angle(float(r['yaw_rad']) - float(gt_yaw[idx])))))
+
     # 4. IMU statistika
     imu_norms = [float(r['accel_norm_mps2']) for r in imu_rows] if imu_rows else []
 
@@ -198,6 +214,12 @@ def evaluate(csv_dir: str, repo_dir: str):
             'max': round(float(np.max(imu_norms)), 3) if imu_norms else None,
         },
         'gnss_modes_evaluation': gnss_summary,
+        'ekf_localization': {
+            'pos_rmse_m': round(float(np.sqrt(np.mean(np.square(ekf_pos_errs)))), 4) if ekf_pos_errs else None,
+            'pos_max_m': round(float(np.max(ekf_pos_errs)), 4) if ekf_pos_errs else None,
+            'yaw_rmse_deg': round(float(np.sqrt(np.mean(np.square(ekf_yaw_errs)))), 3) if ekf_yaw_errs else None,
+            'yaw_max_deg': round(float(np.max(ekf_yaw_errs)), 3) if ekf_yaw_errs else None,
+        },
         'fault_count': len(fault_events),
         'fault_events': fault_events,
         'acceptance_checklist_v0_1': checklist,
@@ -224,6 +246,8 @@ def evaluate(csv_dir: str, repo_dir: str):
         f"- **Completed Drilling Targets:** {report['targets_completed']} / {report['targets_configured']}",
         f"- **Target Position Error (mean / RMSE / max):** {report['position_error_m']['mean']} m / {report['position_error_m']['rmse']} m / {report['position_error_m']['max']} m",
         f"- **Target Heading Error (mean / max):** {report['heading_error_deg']['mean']} deg / {report['heading_error_deg']['max']} deg",
+        f"- **EKF Localization Error (RMSE / max):** {report['ekf_localization']['pos_rmse_m']} m / {report['ekf_localization']['pos_max_m']} m",
+        f"- **EKF Heading Error (RMSE / max):** {report['ekf_localization']['yaw_rmse_deg']} deg / {report['ekf_localization']['yaw_max_deg']} deg",
         f"- **Cross-Track Path Deviation (mean / max):** {report['path_deviation_cross_track_m']['mean']} m / {report['path_deviation_cross_track_m']['max']} m",
         f"- **Distance Traveled (GT vs. Wheel Odom):** {gt_dist_total:.2f} m vs. {wh_dist_total:.2f} m (Slip: {slip_pct:.1f} %)",
         f"- **Fault Events Logged:** {len(fault_events)}",

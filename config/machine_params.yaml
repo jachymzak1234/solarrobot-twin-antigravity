@@ -43,20 +43,21 @@ undercarriage:
     status: "confirmed"
     notes: "Pallet length (overall crawler track frame): 2,700 mm from spec sheet"
   track_gauge_m:
-    value: 1.85
+    value: 1.90
     status: "assumed"
-    notes: "Center-to-center distance between tracks (calculated from 2.20m width - 0.35m track shoe)"
+    notes: "Center-to-center distance between tracks (measured directly from DDM_220_basic_model.stl: y = +/-0.95 m)"
   track_width_m:
-    value: 0.35
+    value: 0.30
     status: "assumed"
-    notes: "Width of rubber/steel track shoe (typical 300-350 mm)"
+    notes: "Width of track shoe (measured directly from DDM_220_basic_model.stl ground contact: 0.30 m)"
   contact_length_m:
-    value: 2.15
+    value: 2.06
     status: "assumed"
-    notes: "Effective ground contact length (tangent between sprockets) of 2.70m pallet"
+    notes: "Effective ground contact length (measured directly from DDM_220_basic_model.stl: x in [-1.032, +1.032] m)"
   sprocket_radius_m:
-    value: 0.22
+    value: 0.25
     status: "assumed"
+    notes: "Matched to URDF virtual drive roller radius and DiffDrive wheel_radius"
 
 kinematics:
   model: "planar_skid_steer"
@@ -116,6 +117,16 @@ powertrain_hydraulics:
     status: "confirmed"
 
 drilling_tool:
+  tool_offset_x_m:
+    value: 1.85
+    status: "assumed"
+    notes: "Horizontal forward offset of tool_link from base_link (matched to URDF tool_joint)"
+  tool_offset_y_m:
+    value: 0.0
+    status: "assumed"
+  tool_offset_z_m:
+    value: 0.0
+    status: "assumed"
   boom_length_m:
     value: 5.00
     status: "confirmed"

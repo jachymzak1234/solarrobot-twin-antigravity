@@ -18,12 +18,13 @@ echo "=================================================================="
 
 # 1. Start nahravani rosbag2 (MCAP)
 ros2 bag record -s mcap -o "${BAG_DIR}" \
-  /odom /wheel_odom /gnss/fix /imu/data /radar/points /machine_state /cmd_vel /tf /tf_static &
+  /odom /wheel_odom /estimated/odom /gnss/fix /gnss/aux/fix /gnss/heading \
+  /imu/data /radar/points /machine_state /cmd_vel /tf /tf_static &
 BAG_PID=$!
 sleep 2
 
-# 2. Start autonomni mise (20 cilovych bodu vrtu)
-ros2 run task_logic mission_controller &
+# 2. Start autonomni mise (20 cilovych bodu vrtu) se sim_time
+ros2 run task_logic mission_controller --ros-args -p use_sim_time:=true &
 MISSION_PID=$!
 
 # 3. Test 3 rezimu GNSS za jizdy (NORMAL -> DEGRADED -> UNAVAILABLE -> NORMAL)

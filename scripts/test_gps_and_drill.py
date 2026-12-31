@@ -29,10 +29,15 @@ class SystemAndGpsTester(Node):
         repo_dir = os.environ.get('SOLARROBOT_REPO_DIR', str(Path(__file__).resolve().parents[1]))
         with open(os.path.join(repo_dir, 'config', 'drilling_targets.yaml'), 'r') as f:
             self.targets = {t['id']: t for t in yaml.safe_load(f)['targets']}
+        with open(os.path.join(repo_dir, 'config', 'machine_params.yaml'), 'r') as f:
+            mc = yaml.safe_load(f) or {}
+        self.tool_offset_x = float(mc.get('drilling_tool', {}).get('tool_offset_x_m', {}).get('value', 1.85))
+        self.gnss_aux_msgs = []
 
         self.create_subscription(Odometry, '/odom', self._gt_cb, 20)
         self.create_subscription(Odometry, '/estimated/odom', self._est_cb, 20)
         self.create_subscription(NavSatFix, '/gnss/fix', self._gnss_cb, 10)
+        self.create_subscription(NavSatFix, '/gnss/aux/fix', self._gnss_aux_cb, 10)
         self.create_subscription(String, '/machine_state', self._state_cb, 10)
 
     def _gt_cb(self, msg):
@@ -43,6 +48,9 @@ class SystemAndGpsTester(Node):
 
     def _gnss_cb(self, msg):
         self.gnss_msgs.append(msg)
+
+    def _gnss_aux_cb(self, msg):
+        self.gnss_aux_msgs.append(msg)
 
     def _state_cb(self, msg):
         if not self.machine_states or self.machine_states[-1] != msg.data:
@@ -139,8 +147,8 @@ class SystemAndGpsTester(Node):
                     # Skutecna poloha vrtaku (tool_link) z Ground Truth (/odom)
                     gt_pos = self.gt_odom.pose.pose.position
                     gt_yaw = yaw_from_quat(self.gt_odom.pose.pose.orientation)
-                    gt_tool_x = gt_pos.x + 1.85 * math.cos(gt_yaw)
-                    gt_tool_y = gt_pos.y + 1.85 * math.sin(gt_yaw)
+                    gt_tool_x = gt_pos.x + self.tool_offset_x * math.cos(gt_yaw)
+                    gt_tool_y = gt_pos.y + self.tool_offset_x * math.sin(gt_yaw)
 
                     true_drill_err = math.hypot(tgt['x'] - gt_tool_x, tgt['y'] - gt_tool_y)
                     loc_err = math.hypot(

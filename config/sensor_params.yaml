@@ -1,41 +1,54 @@
 # ==============================================================================
-# Sensor Parameters: Synthetic Sensor Generation & Noise Configuration
-# Reference: UTIA research concept v0.1
+# Sensor Parameters: Dual-Antenna RTK GNSS & IMU Configuration
+# Matched identically to assets/urdf/ddm220.urdf.xacro
 # ==============================================================================
 
 gnss:
   update_rate_hz: 10.0
+  dual_antenna: true
   antenna_frame: "gnss_link"
-  lever_arm_xyz: [0.25, 0.0, 2.30]  # offset from base_link in meters
-  
-  # Operating conditions: normal, degraded, unavailable
+  aux_antenna_frame: "gnss_aux_link"
+  lever_arm_xyz: [-0.65, 0.90, 2.35]       # Primary (left) antenna in base_link [m]
+  aux_lever_arm_xyz: [-0.65, -0.90, 2.35]  # Secondary (right) antenna in base_link [m]
+  baseline_m: 1.80                         # Physical separation between antennas [m]
+
+  # Operating conditions: normal (RTK fixed), degraded (float/multipath), unavailable
   modes:
     normal:
-      horizontal_std_dev_m: 0.02    # RTK-fixed precision
+      horizontal_std_dev_m: 0.02           # Common-mode absolute RTK-fixed precision [m]
       vertical_std_dev_m: 0.05
+      relative_std_dev_m: 0.005            # Moving-baseline inter-antenna noise [m] (~0.22 deg heading)
+      drift_rate_mps: 0.0
       latency_s: 0.05
       dropout_probability: 0.00
     degraded:
-      horizontal_std_dev_m: 0.35    # RTK-float / multipath near structures
+      horizontal_std_dev_m: 0.35           # RTK-float / multipath near structures [m]
       vertical_std_dev_m: 0.80
+      relative_std_dev_m: 0.06             # Degraded dual-antenna baseline noise [m] (~2.7 deg heading)
+      drift_rate_mps: 0.02
       latency_s: 0.12
       dropout_probability: 0.05
     unavailable:
-      horizontal_std_dev_m: 999.0   # Complete signal loss / foliage / canyon
+      horizontal_std_dev_m: 999.0          # Complete signal loss
       vertical_std_dev_m: 999.0
+      relative_std_dev_m: 999.0
+      drift_rate_mps: 0.0
+      latency_s: 0.0
       dropout_probability: 1.00
 
 imu:
   update_rate_hz: 100.0
   sensor_frame: "imu_link"
-  mount_position_xyz: [0.0, 0.0, 0.65]  # mounting pose relative to base_link
-  
+  mount_position_xyz: [0.0, 0.0, 0.90]     # Matched to URDF imu_joint [m]
+
   gyroscope:
     noise_density_rad_s_sqrthz: 0.0003
+    stddev_rad_s: 0.003                    # Matches Gazebo IMU gaussian stddev
     random_walk_rad_s2_sqrthz: 0.00002
-    bias_stability_rad_s: 0.001
-  
+    bias_stability_rad_s: 0.001            # Matches Gazebo IMU Z bias_mean
+
   accelerometer:
     noise_density_m_s2_sqrthz: 0.002
+    stddev_m_s2: 0.02                      # Matches Gazebo IMU gaussian stddev
     random_walk_m_s3_sqrthz: 0.0001
     bias_stability_m_s2: 0.005
