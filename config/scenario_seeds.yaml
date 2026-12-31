@@ -1,0 +1,30 @@
+# ==============================================================================
+# Scenario Seeds & Reproducibility Settings
+# Reference: UTIA research concept v0.1
+# ==============================================================================
+
+reproducibility:
+  deterministic: true
+  master_seed: 42
+
+scenarios:
+  baseline_nominal:
+    scenario_id: "SCEN-001-NOMINAL"
+    seed: 1001
+    gnss_mode: "normal"
+    target_count: 20
+    description: "Nominal 20-target run under clear-sky RTK coverage"
+
+  degraded_navigation:
+    scenario_id: "SCEN-002-DEGRADED"
+    seed: 2002
+    gnss_mode: "degraded"
+    target_count: 20
+    description: "Multipath and high covariance test with degraded GNSS"
+
+  gnss_denied_dead_reckoning:
+    scenario_id: "SCEN-003-DENIED"
+    seed: 3003
+    gnss_mode: "unavailable"
+    target_count: 20
+    description: "Full GNSS dropout testing IMU/odometry drift"

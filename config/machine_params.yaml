@@ -1,0 +1,135 @@
+# ==============================================================================
+# Machine Parameters: Tracked Drilling Rig
+# Reference: AYT Birlik Enerji ROCCO DDM-220
+#
+# Status tags:
+#   - confirmed: Verified from manufacturer datasheet / technical spec sheet
+#   - assumed: Estimated provisional value for simulation baseline
+#   - to_be_measured: Requires on-site or laboratory calibration
+# ==============================================================================
+
+machine:
+  model_name: "ROCCO DDM-220"
+  manufacturer: "AYT Birlik Enerji"
+  description: "Tracked diesel hydraulic drilling rig for solar park pile/anchor installation"
+  status: "confirmed"
+  spec_sheet_reference: "docs/references/AYT_BE_ROCCO_DDM_220_specs.png"
+
+chassis:
+  length_m:
+    value: 4.05
+    status: "assumed"
+    notes: "Body length derived from track proportion: 1.5 x 2.70m pallet length = 4.05m"
+  width_m:
+    value: 2.20
+    status: "confirmed"
+    notes: "Outer width (2,200 mm from manufacturer spec sheet)"
+  height_travel_m:
+    value: 2.45
+    status: "assumed"
+    notes: "Height with mast in horizontal travel fold"
+  ground_clearance_m:
+    value: 0.32
+    status: "assumed"
+  total_mass_kg:
+    value: 5250.0
+    status: "confirmed"
+    notes: "Weight: 5,250 kg from manufacturer spec sheet"
+
+undercarriage:
+  type: "tracked_skid_steer"
+  pallet_length_m:
+    value: 2.70
+    status: "confirmed"
+    notes: "Pallet length (overall crawler track frame): 2,700 mm from spec sheet"
+  track_gauge_m:
+    value: 1.85
+    status: "assumed"
+    notes: "Center-to-center distance between tracks (calculated from 2.20m width - 0.35m track shoe)"
+  track_width_m:
+    value: 0.35
+    status: "assumed"
+    notes: "Width of rubber/steel track shoe (typical 300-350 mm)"
+  contact_length_m:
+    value: 2.15
+    status: "assumed"
+    notes: "Effective ground contact length (tangent between sprockets) of 2.70m pallet"
+  sprocket_radius_m:
+    value: 0.22
+    status: "assumed"
+
+kinematics:
+  model: "planar_skid_steer"
+  effective_track_gauge_multiplier:
+    value: 1.22
+    status: "assumed"
+    notes: "Tread slip coefficient factor for turning on soft agricultural soil (hlina) (skid-steer kinematics)"
+
+motion_limits:
+  linear_velocity_max_mps:
+    value: 0.85
+    status: "assumed"
+    notes: "Approx. 3.0 km/h maximum travel speed in field gear"
+  linear_acceleration_max_mps2:
+    value: 0.50
+    status: "assumed"
+  linear_deceleration_max_mps2:
+    value: 0.80
+    status: "assumed"
+  angular_velocity_max_radps:
+    value: 0.40
+    status: "assumed"
+    notes: "Approx. 23 deg/s maximum yaw rate for skid steering"
+  angular_acceleration_max_radps2:
+    value: 0.35
+    status: "assumed"
+
+powertrain_hydraulics:
+  engine_model:
+    value: "Deutz BF 4 M 1013C / 2401017"
+    status: "confirmed"
+  engine_power_hp:
+    value: 170.0
+    status: "confirmed"
+  engine_power_kw:
+    value: 126.0
+    status: "confirmed"
+    notes: "126 kW @ 2200 RPM"
+  hydraulic_pump:
+    value: "Danfoss 100cc"
+    status: "confirmed"
+  hydraulic_pump_pressure_bar:
+    value: 250.0
+    status: "confirmed"
+  walk_valve:
+    value: "Proportional Danfoss"
+    status: "confirmed"
+  hydraulic_oil_tank_capacity_l:
+    value: 210.0
+    status: "confirmed"
+  fuel_tank_capacity_l:
+    value: 210.0
+    status: "confirmed"
+  transmission_rotary_rpm:
+    min: 60.0
+    max: 80.0
+    status: "confirmed"
+
+drilling_tool:
+  boom_length_m:
+    value: 5.00
+    status: "confirmed"
+    notes: "Boom length: 5,000 mm from manufacturer spec sheet"
+  drilling_depth_standard_m:
+    value: 2.50
+    status: "confirmed"
+    notes: "Standard drilling depth: 2,500 mm from manufacturer spec sheet"
+  drilling_diameter_cm:
+    min: 16.0
+    max: 22.0
+    status: "confirmed"
+    notes: "Drilling diameter: 16-22 cm from manufacturer spec sheet"
+  mast_tilt_range_deg:
+    min: -15.0
+    max: 95.0
+    status: "assumed"

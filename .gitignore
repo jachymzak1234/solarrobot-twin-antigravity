@@ -1,0 +1,25 @@
+# Build & ROS 2 artifacts
+build/
+install/
+log/
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+
+# Heavy datasets & GIS raw archives (keep manifests/samples only)
+datasets/raw/
+datasets/raw_converted/
+datasets/gis/
+*.bag
+*.mcap
+*.laz
+*.zip
+
+# Simulation recordings & temp files
+sim_recordings/*.mp4
+sim_recordings/*.bag*
+/tmp/
+*.bak
+.DS_Store
+Thumbs.db
